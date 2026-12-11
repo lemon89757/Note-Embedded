@@ -1,4 +1,312 @@
 # Note for Buildroot
+## Buildroot 构建 rootfs
+> 【正点原子】I.MX6U嵌入式Linux驱动开发指南V1.81
+
+*SDK* 的类型有很多，在 *Linux* 中常见的 *SDK* 类型有 *Buildroot，Yocto* 或者厂家提供的一个项目开发工具包。有些 *SDK* 是二次或多次开发，如 *Rockchip* 提供的 *Buildroot* 版本添加了对某款芯片的软件支持（例如在 *Buildroot* 中添加 *kernel*，*uboot* 等 *Linux* 软件）。为了方便构建他们的 *SDK*，厂家会编写一些方便构建 *SDK* 的脚本，这个时候就与传统（*Buildroot* 原版）的构建指令有点不一样了。我们应当按照 *SDK* 构建手册操作。尽管我们还能使用 *Buildroot* 里面支持的指令。
+
+*busybox* 构建的根文件系统不齐全，很多内容需要自行添加，如 *lib* 库文件等。在驱动开发中，很多第三方软件也需要自行移植，而它们有很多又依赖其他的库文件，导致移植过程非常的繁琐。
+
+*Buildroot* 不仅集成了 *busybox*，而且还集成了各种常见的第三方库和软件，需要什么就选择什么。*Buildroot* 极大的方便了嵌入式 *Linux* 开发人员构建实用的根文件系统。
+
+*Buildroot* 和 *uboot、Linux kernel* 一样也支持图形化配置。
+
+*Buildroot* 不仅仅能构建根文件系统，也可以编译 *Linux* 内核和 *uboot*。当配置 *Buildroot* 使能 *linux* 内核和 *uboot* 以后，*buildroot* 就会自动下载最新的 *linux* 内核和 *uboot* 源码并编译。一般不会使用 *Buildroot* 下载的 *Linux* 内核和 *uboot*。因为 *Buildroot* 下载的官方源码，里面会缺少很多驱动文件，而且最新的内核和 *uboot* 会对编译器版本号有要求，可能导致编译失败。
+
+### 源码获取
+1. 厂家提供
+    根据构建手册操作。
+2. 从 *Buildroot* 官网下载
+   [Buildroot 官方下载](https://buildroot.org/download.html)
+
+### 环境搭建
+1. 配置文件选择
+   - 列出 `./configs/` 目录下的配置文件：
+        ```bash
+        make list-defconfigs
+        ```
+        - 需要注意的是，这种官方支持的配置文件是针对某个内核版本的。得根据所使用的内核版本对配置文件进行修改，否则文件系统会启动不成功；
+        - 使用开发板厂家提供的配置文件；
+
+2. 依赖软件安装
+    ```bash
+    sudo apt-get install gcc g++
+    sudo apt-get install lsb-core lib32stdc++6 libncurses-dev
+    ```
+
+### 实操
+1. 获取 *buildroot* [官网下载](https://buildroot.org/)
+2. 解压
+    ```shell
+    tar -xjf buildroot-xxx.tar.bz2
+    ```
+3. 配置
+    ```shell
+    make menuconfig
+    ```
+    - *Target options*:
+      - *Target Architecture            = ARM (little endian)*
+      - *Target Binary Format           = ELF*
+      - *Target Architecture Variant    = cortex-A7*
+      - *Target ABI                     = EABIhf*
+      - *Floating point strategy        = NEON/VFPv4*
+      - *ARM instruction set            = ARM*
+    - *Toolchain*
+      - *Toolchain type                 = External toolchain*
+      - *Toolchain                      = Custom toolchain*
+      - *Toolchain origin               = Pre-installed toolchain*
+      - *Toolchain path                 = /usr/local/arm/gcc-linaro-xxx-x86_64_arm-linux-gnueabihf*
+      - *Toolchain prefix               = $(ARCH)-linux-gnueabihf* (ARCH 后续需要作为环境变量导入)
+      - *External toolchain gcc version             = xxx (4.9.x)*
+      - *External toolchain kernel headers series   = xxx (4.1.x)*
+      - *External toolchain C library   = glibc/eglibc*
+      - *`[*]` Toolchain has SSP support? (NEW) (选中)* (Stack Smashing Protection, SSP，表示交叉编译工具链是否支持栈粉碎保护，即栈溢出保护。选中后，buildroot 会认为该工具链支持 -fstack-protector 系列编译选项)
+      - *`[*]` Toolchain has RPC support? (NEW) (选中)* (Remote Procedure Call, RPC，表示交叉编译工具链的 C 库是否原生包含 RPC 支持。RPC 是一些传统网络服务（如 NFS）所依赖的功能。需要注意的是，从 glibc 2.14 版本开始，RPC 支持已经被移除了。因此，现代 glibc 工具链通常不具备原生 RPC 支持。当工具链没有原生 RPC 时，buildroot 中的相关包（如需要 RPC 的程序）通常会依赖并自启动 libtirpc 这个独立的库来提供该功能)
+      - *Toolchain has C++ support? (选中)*
+      - *Enable MMU support (NEW) (选中)*
+    - *System configuration*
+      - *System hostname        = xxx-name*
+      - *System banner          = xxx* (欢迎语)
+      - *Init system            = BusyBox*
+      - */dev management        = Dynamic using devtmpfs + mdev*
+      - *`[*]` Enable root login with password (NEW)*
+        - *Root password        = xxx*
+    - *Filesystem images*
+      - *Filesystem images*
+        - *`[*]` ext2/3/4 root filesystem* (如果是 EMMC 或 SD 卡的话就用 ext3/ext4)
+          - *ext2/3/4           = ext4*
+        - *`[*]` ubi image containing an ubifs root filesystem* (如果使用 NAND 的话就用 ubifs)
+    - 禁止编译 *Linux* 内核和 *uboot*
+      - 因为 *buildroot* 下载的 *linux* 和 *uboot* 官方源码，里面会缺少很多驱动文件，而且最新的 linux 内核和 uboot 会对编译器版本号有要求，可能导致编译失败
+      - 配置选项：
+        - *Kernel*
+          - *[] Linux Kernel*
+        - *Bootloaders*
+          - *[] U-Boot*
+    - 配置 *Target packages*
+      - 第一次时忽略
+    - 实际配置时，由于 buildroot 版本和硬件平台的不同，可能配置选项会有部分区别。这需要根据实际情况选择
+4. 编译
+    ```shell
+    sudo make ARCH=arm
+    ```
+    - 要加 *sudo* 而且不能通过 *-jx* 来指定多核编译
+    - 编译时报错：
+      - 要求加上 `FORCE_UNSAFE_CONFIGURE=1` 的编译选项
+      - *Incorrect selection of kernel headers: expected 4.1.x, got 4.0.x*
+        ```shell
+        # 检查工具链的头文件版本：
+        arm-linux-gnueabihf-gcc -print-sysroot
+        # 输出工具链 sysroot 路径
+        grep LINUX_VERSION_CODE <sysroot-path>/usr/include/linux/version
+        # 得到十进制数字，例如 262656
+        # 主版本号：(数字 >> 16) & 0xff、此版本号：(数字 >> 8) & 0xff、修订号：数字 & 0xff
+        ```
+        - 检查得到内核头文件版本为 262144，对应 4.0.0
+        - 修改上述 *buildroot* 对 *External toolchain kernel headers series* 的配置
+        - 修改头文件版本后，还需要选上 *Toolchain -> Toolchain has Fortran support?* 和 *Toolchain has OpenMP support?*
+    - 编译完成，根文件系统位于：`/path/to/buildroot/output/images/rootfs.tar`
+        ```shell
+        ...
+        >>>   Sanitizing RPATH in target tree
+        ...
+        >>>   Generating root filesystems common tables
+        ...
+        >>>   Generating filesystem image rootfs.ext2
+        ...
+        Creating filesystem with 61440 1k blocks and 15360 inodes
+        Filesystem UUID: 2b4d7e63-2555-4120-aa86-c8f7e389b395
+        Superblock backups stored on blocks:
+                8193, 24577, 40961, 57345
+
+        Allocating group tables: done
+        Writing inode tables: done
+        Creating journal (4096 blocks): done
+        Copying files into the device: done
+        Writing superblocks and filesystem accounting information: done
+
+        ...
+        >>>   Generating filesystem image rootfs.tar
+        ...
+        ```
+5. 测试
+   解压 *rootfs.tar*、通过 *nfs* 挂载到开发板上
+    ```shell
+    tar -vxf rootfs.tar
+    # rootfs 目录内容：
+    # bin  dev  etc  lib  lib32  linuxrc  media  mnt  opt  proc  root  run  sbin  sys  tmp  usr  var
+    # 通过 nfs 挂载到开发板
+    ...
+    # 输出的日志内容：
+    Starting syslogd: OK
+    Starting klogd: OK
+    Running sysctl: OK
+    Starting mdev... OK
+    modprobe: can't change directory to '/lib/modules': No such file or directory
+    Starting network: ip: RTNETLINK answers: File exists
+    FAIL
+    Starting crond: OK
+
+    Welcome to melodic's system
+    melodic login:
+    # 根目录下的内容：
+    bin           lib           mnt           run           usr
+    crond.reboot  lib32         opt           sbin          var
+    dev           linuxrc       proc          sys
+    etc           media         root          tmp
+    ```
+    - 需要创建 `/lib/modules` 目录
+        ```shell
+        modprobe: can't change directory to '4.1.15-g3dc0a4b': No such file or directory
+        ```
+        - 手动创建 `/lib/modules` 目录后出现上述错误
+        - 原因是 `modprobe` 的查找规则：去 `lib/modules/$(uname -r)/` 目录下寻找模块，而此时 `/lib/moduels` 空的
+        - 若此时在 `/lib/moduels` 目录下，再手动创建以 `uname -r` 命令输出内容作为名称的目录，则还是会有提示：*modprobe: can't open 'modules.dep': No such file or directory*
+    - 一种解决方式是，让 *buildroot* 依据外部 Linux 内核生成对应的模块内容（`lib/modules/<linux-kernel-version>/` 下的内容）：
+      - 重新配置 *buildroot*：`make menuconfig`
+        - *Kernel*
+          - *`[*]` Linux Kernel*
+          - *Kernel version* 选择默认配置就行
+          - *Kernel configuration*
+              - *`[*]` Using a custom (def)config file*
+          - *Configuration file path = /path/to/linux-kernel/.config*
+        - 在当前 *buildroot* 的 *.config* 文件中，增加 `BR2_LINUX_KERNEL_SKIP_BUILD=y`
+        - 在 *buildroot* 的 *.config* 文件同级目录下，创建 *local.mk* 文件，并写入 *LINUX_OVERRIDE_SRCDIR=/path/to/linux-kernel*
+      - 重新编译 *buildroot*
+      - 有如下内容生成：
+        - `<buildroot>/output/build/linux-custom`
+        - `<buildroot>/output/target/lib/moduels/<linux-kernel-version>`
+        - `<buildroot>/output/images/zImage`
+        - `<buildroot>/output/images/rootfs.tar` 中就包含了 `/lib/moduels/<linux-kernel-version>` 的内容
+      - 需要注意的地方：
+        - 这种方式应该是将 *buildroot* 配置中指定的外部 *Linux* 内核复制并重新编译了（复制到 `linux-custom` 下，生成了 *zImage*）
+        - `modules` 下 `<linux-kernel-version>` 子目录名称并不一定能够与实际运行系统的 `uname -r` 输出一致。例如，编译后生成的目录名称为 `4.1.15`，但是实际运行时 `uname -r` 输出 `4.1.15-g3dc0a4b`（增加了一个 *git commit* 的哈希值）。此时，需要将 `4.1.15` 修改为 `4.1.15-g3dc0a4b`
+    - 另一种方式是，在手动创建以 `uname -r` 命令输出内容作为名称的目录的基础上，执行 `depmod` 命令（安装 *depmod*）：
+      - *buidlroot -> `make menuconfig`*
+        - *Target packages -> System tools -> kmod + kmod utilites*
+      - 重新编译 *buildroot*
+      - 需要注意的地方：
+        - *kmod utilites* 需要勾选位于 *Target packages -> Show packages that are also provided by busybox* 才能看到
+        - 另外，*kmod utilites* 并不是一个独立的源码包，它只是一个 *kmod* 包的一个配置选项，所以 `dl` 目录下只有 *kmod*。所以，如果前面在未选择 *kmod utilites* 的情况下，已经编译过 *buildroot*，则需要重新构建 *kmod* 包 -> `make kmod-dirclean && make`
+        - 确认 *kmod utilites* 确实被选中：`grep BR2_PACKAGE_KMOD_TOOLS .config`
+        - 由于此时 `/lib/modules/$(uname -r)` 下是空文件，执行 `depmod` 命令时，还是会有如下警告：
+            ```shell
+            depmod: WARNING: could not open modules.order at /lib/modules/4.1.15-g3dc0a4b: No such file or directory
+            depmod: WARNING: could not open modules.builtin at /lib/modules/4.1.15-g3dc0a4b: No such file or directory
+            depmod: WARNING: could not open modules.builtin.modinfo at /lib/modules/4.1.15-g3dc0a4b: No such file or directory
+            ```
+      - 也可以通过直接启用 *busybox* 的 *depmod*：`sudo make busybox-menuconfig` -> *Linux Module Utilites* -> 选择 *depmod* -> 保存配置，重新编译 *busybox*：
+        - `make busybox-rebuild`: 只会更新 `output/target` 下的 *busybox* 程序文件，不会自动重新打包生成最终的根文件系统镜像
+        - `make busybox-rebuild all`: 重新编译并安装 *busybox*，然后重新生成根文件系统（如果只是修改了 *busybox* 的配置，通常执行此命令）
+        - `make busybox-dirclean && make`: 删除 *busybox* 整个构建目录，强制重新解压、配置、编译和安装
+    - 如果结合上述两种方式，仍需要将 `lib/modules/4.1.15` 更改为 `lib/modules/$(uname -r)`，只是 `depmod` 输出的警告减少到了一条：
+        ```shell
+        depmod: WARNING: could not open modules.builtin.modinfo at /lib/modules/4.1.15-g3dc0a4b: No such file or directory
+        ```
+    - 用户名为 *root*，密码为 *buildroot* 配置时设置的密码
+6. 第三方软件和库的配置
+   - 配置使能 *alsa-lib*、*alsa-utils* 这两个软件和库
+   - 配置位置：
+    ```shell
+    # alsa-lib
+    Target packages
+        Libraries
+            Audio/Sound
+                -*- alsa-lib    # 此配置项下的文件全部选中
+    # alsa-utils
+    Target packages
+        Audio and video applications
+            alsa-utils          # 此目录下的软件全部选中 
+    ```
+   - 重新编译 *buildroot*，有如下出错信息：
+    ```shell
+    ...
+    st2095.c:107:5: 错误： ‘for’ loop initial declarations are only allowed in C99 or C11 mode
+     for (int i=0; i<st2095->samplesPerPeriod; i++)
+     ^
+    st2095.c:107:5: 附注： use option -std=c99, -std=gnu99, -std=c11 or -std=gnu11 to compile your code
+    make[3]: *** [Makefile:545：st2095.o] 错误 1
+    make[3]: *** 正在等待未完成的任务....
+    make[3]: 离开目录“/home/melodic/workspace/buildroot/buildroot-2025.02.20/output/build/alsa-utils-1.2.13/speaker-test”
+    ...
+    ```
+    - 最干净的做法是通过 *Buildroot* 的包基础设施，为 *alsa-utils* 单独传递一个 *C* 标准编译选项，而不是去修改全局的 *TARGET_CFLAGS* 或直接打补丁改源码
+    - 在 *alsa-utils.mk* 中追加 *CFLAGS*：
+      - *Buildroot* 的包基础设施允许通过 `<PKG>_CONF_ENV` 或 `<PKG>_MAKE_OPTS` 为单个包注入环境变量或编译选项
+      - 针对 *alsa-utils* 使用的是 *autotools* 构建系统，最合适的地方是它的 *CONF_ENV*
+      - 根据 *Buildroot* 邮件列表中的讨论，遇到类似“for 循环内声明变量”的 *C99* 标准问题时，可以通过给特定包追加 *-std=gnu17*（或 *-std=c99*）来解决：
+        ```shell
+        # 在 buildroot 根目录下
+        grep "ALSA_UTILS_CONF_ENV" package/alsa-utils/alsa-utils.mk -nr # 得到配置项位置
+        vim package/alsa-utils/alsa-utils.mk +number
+        # 在原有配置项下增加如下内容
+        # ALSA_UTILS_CONF_ENV += CFLAGS="$(TARGET_CFLAGS) -std=gnu99"
+        
+        # 重新编译 alsa-utils
+        make alsa-utils-dirclean
+        make alsa-utils # 或者直接编译 buildroot
+        ```
+7. *busybox* 配置
+   - *buildroot* 会自动下载 *busybox* 压缩包。*buildroot* 下载的源码压缩包都存放在 `/dl` 目录下
+   - *buildroot* 将所有解压缩后的软件保存在 `/output/build` (在此位置进行相关包源码的修改，如果需要)
+   - 进入 *busybox* 的配置界面：
+    ```shell
+    # 在 buildroot 根目录下
+    sudo make busybox-menuconfig
+    # 在 output/build/busybox-xxx 目录下
+    make menuconfig
+    ```
+   - 查看当前 *buildroot* 所有配置了的 *packages*：
+    ```shell
+    sudo make show-targets
+    ```
+   - 单独编译 *busybox*
+    ```shell
+    sudo make busybox
+    # 重新编译 buildroot
+    make
+    # 或者只需要一条命令：
+    sudo make busybox-rebuild all
+    ```
+   - 其他相关内容，详见关于 *busybox* 的笔记
+8. 终端显示当前文件路径信息：
+   - *PS1* 环境变量，用于设置命令提示符格式
+   - 格式：`PS1 = ‘命令列表’`
+   - 命令列表内容：
+    ```txt
+    \! 显示该命令的历史记录编号
+    \# 显示当前命令的命令编号
+    \$ 显示$符作为提示符，如果用户是 root 的话，则显示#号
+    \\ 显示反斜杠
+    \d 显示当前日期
+    \h 显示主机名
+    \n 打印新行
+    \nnn 显示 nnn 的八进制值
+    \s 显示当前运行的 shell 的名字
+    \t 显示当前时间
+    \u 显示当前用户的用户名
+    \W 显示当前工作目录的名字
+    \w 显示当前工作目录的路径
+    ```
+   - 编辑 `/etc/profile` 文件：
+    ```shell
+    # 屏蔽如下内容：
+    if [ "$PS1" ]; then
+        if [ "`id -u`" -eq 0 ]; then
+            export PS1='# '
+        else
+            export PS1='$ '
+        fi
+    fi
+
+    # 修改为如下内容：
+    PS1='[\u@\h]:\w$:'
+    export PS1
+    # 得到的效果：[user@hostname]:currentpath$:
+    ```
+
+---
+以下是官方文档教程：
+
 > [The Buildroot user manual](https://buildroot.org/downloads/manual/manual.html#_getting_started)
 
 ## quick start
